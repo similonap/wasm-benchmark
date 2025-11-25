@@ -38,6 +38,8 @@ export function projectVertices(
     cosY: f32,
     sinZ: f32,
     cosZ: f32,
+    cameraX: f32,
+    cameraY: f32,
     passes: i32
 ): void {
     let clampedCount = vertexCount;
@@ -58,8 +60,8 @@ export function projectVertices(
         let outPtr = outputBufferPtr;
 
         for (let i = 0; i < clampedCount; i++) {
-            let x = load<f32>(vertexPtr); vertexPtr += 4;
-            let y = load<f32>(vertexPtr); vertexPtr += 4;
+            let x = load<f32>(vertexPtr) - cameraX; vertexPtr += 4;
+            let y = load<f32>(vertexPtr) - cameraY; vertexPtr += 4;
             let z = load<f32>(vertexPtr); vertexPtr += 4;
 
             let rx = x * cosZ - y * sinZ;

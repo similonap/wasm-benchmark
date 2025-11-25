@@ -5,22 +5,33 @@ const fpsLabel = document.getElementById("fps");
 const enableBtn = document.getElementById("enable-wasm");
 const disableBtn = document.getElementById("disable-wasm");
 const statusEl = document.getElementById("status-message");
+const hud = document.getElementById("hud");
+const hudToggle = document.getElementById("hud-toggle");
 
 const distanceSlider = document.getElementById("distance-slider");
 const passesSlider = document.getElementById("passes-slider");
 const distanceValueLabel = document.getElementById("distance-value");
 const passesValueLabel = document.getElementById("passes-value");
+const cameraXSlider = document.getElementById("camera-x-slider");
+const cameraYSlider = document.getElementById("camera-y-slider");
+const cameraXValueLabel = document.getElementById("camera-x-value");
+const cameraYValueLabel = document.getElementById("camera-y-value");
 
 const initialDistance = Number(distanceSlider.value);
 const initialPasses = Number(passesSlider.value);
+const initialCamX = Number(cameraXSlider.value);
+const initialCamY = Number(cameraYSlider.value);
 distanceValueLabel.textContent = initialDistance.toString();
 passesValueLabel.textContent = initialPasses.toString();
+cameraXValueLabel.textContent = initialCamX.toString();
+cameraYValueLabel.textContent = initialCamY.toString();
 
 const POSITION_COMPONENTS = 3;
 const OUTPUT_COMPONENTS = 4;
 const LIGHT_DIRECTION = normalizeVector({ x: 0.4, y: 0.9, z: -0.6 });
 const LIGHT_AMBIENT = 0.15;
 const NORMAL_EPSILON = 1e-4;
+const ROTATE_PIXELS_TO_RADIANS = 0.005;
 
 const palette = buildPalette();
 const scene = buildScene();
@@ -38,12 +49,25 @@ const state = {
   height: window.innerHeight,
   distance: initialDistance,
   passes: initialPasses,
+  cameraX: initialCamX,
+  cameraY: initialCamY,
   rotX: 0,
   rotY: 0,
   rotZ: 0,
   palette,
   componentsPerVertex: OUTPUT_COMPONENTS,
   lightDir: LIGHT_DIRECTION,
+  interaction: {
+    dragging: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    startRotX: 0,
+    startRotY: 0,
+  },
+  ui: {
+    hudCollapsed: false,
+  },
 };
 
 const fpsCounter = createFpsCounter(fpsLabel);
@@ -54,6 +78,8 @@ let activeProjector = jsProjector;
 
 resizeCanvas();
 window.addEventListener("resize", resizeCanvas);
+setupDragControls();
+setupHudToggle();
 
 distanceSlider.addEventListener("input", () => {
   const value = Number(distanceSlider.value);
@@ -65,6 +91,18 @@ passesSlider.addEventListener("input", () => {
   const value = Number(passesSlider.value);
   state.passes = value;
   passesValueLabel.textContent = value.toString();
+});
+
+cameraXSlider.addEventListener("input", () => {
+  const value = Number(cameraXSlider.value);
+  state.cameraX = value;
+  cameraXValueLabel.textContent = value.toString();
+});
+
+cameraYSlider.addEventListener("input", () => {
+  const value = Number(cameraYSlider.value);
+  state.cameraY = value;
+  cameraYValueLabel.textContent = value.toString();
 });
 
 // Prime the renderer before starting the loop.
@@ -132,6 +170,8 @@ function createJsProjector() {
         rotY: currentState.rotY,
         rotZ: currentState.rotZ,
         lightDir: currentState.lightDir,
+        cameraX: currentState.cameraX,
+        cameraY: currentState.cameraY,
       });
       currentState.lastProjected = out;
     },
@@ -157,12 +197,82 @@ function resizeCanvas() {
 }
 
 function updateRotation(currentState, delta) {
+  if (currentState.interaction?.dragging) return;
   const xSpeed = 0.00032;
   const ySpeed = 0.00021;
   const zSpeed = 0.00027;
   currentState.rotX = wrapAngle(currentState.rotX + delta * xSpeed);
   currentState.rotY = wrapAngle(currentState.rotY + delta * ySpeed);
   currentState.rotZ = wrapAngle(currentState.rotZ + delta * zSpeed);
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function setupHudToggle() {
+  if (!hud || !hudToggle) return;
+  hudToggle.setAttribute("aria-label", "Hide configuration panel");
+  hudToggle.addEventListener("click", () => {
+    state.ui.hudCollapsed = !state.ui.hudCollapsed;
+    const collapsed = state.ui.hudCollapsed;
+    hud.classList.toggle("collapsed", collapsed);
+    hudToggle.textContent = collapsed ? "Show" : "Hide";
+    hudToggle.setAttribute("aria-expanded", (!collapsed).toString());
+    hudToggle.setAttribute(
+      "aria-label",
+      collapsed ? "Show configuration panel" : "Hide configuration panel"
+    );
+  });
+}
+
+function setupDragControls() {
+  canvas.addEventListener("pointerdown", handlePointerDown);
+  canvas.addEventListener("pointermove", handlePointerMove);
+  canvas.addEventListener("pointerup", handlePointerUp);
+  canvas.addEventListener("pointerleave", handlePointerUp);
+  canvas.addEventListener("pointercancel", handlePointerUp);
+}
+
+function handlePointerDown(event) {
+  if (event.button !== 0) return;
+  const interaction = state.interaction;
+  interaction.dragging = true;
+  interaction.pointerId = event.pointerId;
+  interaction.startX = event.clientX;
+  interaction.startY = event.clientY;
+  interaction.startRotX = state.rotX;
+  interaction.startRotY = state.rotY;
+  canvas.setPointerCapture?.(event.pointerId);
+  canvas.style.cursor = "grabbing";
+  event.preventDefault();
+}
+
+function handlePointerMove(event) {
+  const interaction = state.interaction;
+  if (!interaction.dragging || interaction.pointerId !== event.pointerId) return;
+  const deltaX = event.clientX - interaction.startX;
+  const deltaY = event.clientY - interaction.startY;
+  const nextRotY = wrapAngle(interaction.startRotY + deltaX * ROTATE_PIXELS_TO_RADIANS * 0.5);
+  const nextRotX = clamp(
+    interaction.startRotX + deltaY * ROTATE_PIXELS_TO_RADIANS * 0.4,
+    -Math.PI / 2,
+    Math.PI / 2
+  );
+  state.rotY = nextRotY;
+  state.rotX = nextRotX;
+  event.preventDefault();
+}
+
+function handlePointerUp(event) {
+  const interaction = state.interaction;
+  if (!interaction.dragging || (interaction.pointerId !== null && interaction.pointerId !== event.pointerId)) {
+    return;
+  }
+  interaction.dragging = false;
+  interaction.pointerId = null;
+  canvas.releasePointerCapture?.(event.pointerId);
+  canvas.style.cursor = "grab";
 }
 
 function wrapAngle(angle) {
@@ -210,6 +320,8 @@ function projectPointCloud({
   rotY,
   rotZ,
   lightDir,
+  cameraX = 0,
+  cameraY = 0,
 }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
@@ -230,8 +342,8 @@ function projectPointCloud({
   for (let p = 0; p < passes; p++) {
     let outIndex = 0;
     for (let i = 0; i < vertices.length; i += POSITION_COMPONENTS) {
-      const x = vertices[i];
-      const y = vertices[i + 1];
+      const x = vertices[i] - cameraX;
+      const y = vertices[i + 1] - cameraY;
       const z = vertices[i + 2];
 
       const rx = x * cosZ - y * sinZ;
@@ -331,6 +443,8 @@ async function initWasmProjector(currentState) {
         Math.cos(stateRef.rotY),
         Math.sin(stateRef.rotZ),
         Math.cos(stateRef.rotZ),
+        stateRef.cameraX,
+        stateRef.cameraY,
         stateRef.passes
       );
       stateRef.lastProjected = outView;
