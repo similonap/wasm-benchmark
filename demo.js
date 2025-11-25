@@ -16,11 +16,17 @@ const initialPasses = Number(passesSlider.value);
 distanceValueLabel.textContent = initialDistance.toString();
 passesValueLabel.textContent = initialPasses.toString();
 
+const POSITION_COMPONENTS = 3;
+const OUTPUT_COMPONENTS = 4;
+const LIGHT_DIRECTION = normalizeVector({ x: 0.4, y: 0.9, z: -0.6 });
+const LIGHT_AMBIENT = 0.15;
+const NORMAL_EPSILON = 1e-4;
+
 const palette = buildPalette();
 const scene = buildScene();
 const vertices = scene.vertices;
-const vertexCount = vertices.length / 3;
-const projected = new Float32Array(vertexCount * 3);
+const vertexCount = vertices.length / POSITION_COMPONENTS;
+const projected = new Float32Array(vertexCount * OUTPUT_COMPONENTS);
 
 const state = {
   ctx,
@@ -36,6 +42,8 @@ const state = {
   rotY: 0,
   rotZ: 0,
   palette,
+  componentsPerVertex: OUTPUT_COMPONENTS,
+  lightDir: LIGHT_DIRECTION,
 };
 
 const fpsCounter = createFpsCounter(fpsLabel);
@@ -123,6 +131,7 @@ function createJsProjector() {
         rotX: currentState.rotX,
         rotY: currentState.rotY,
         rotZ: currentState.rotZ,
+        lightDir: currentState.lightDir,
       });
       currentState.lastProjected = out;
     },
@@ -170,20 +179,24 @@ function wrapAngle(angle) {
 function drawFrame(currentState) {
   const buffer = currentState.lastProjected;
   const total = currentState.vertexCount;
+  const stride = currentState.componentsPerVertex ?? OUTPUT_COMPONENTS;
   ctx.clearRect(0, 0, currentState.width, currentState.height);
   const colors = currentState.palette;
   for (let i = 0; i < total; i++) {
-    const idx = i * 3;
+    const idx = i * stride;
     const x = buffer[idx];
     const y = buffer[idx + 1];
     const depth = buffer[idx + 2];
+    const light = buffer[idx + 3] ?? 1;
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     if (depth <= 0) continue;
     const colorIndex = Math.min(colors.length - 1, (depth * (colors.length - 1)) | 0);
-    const size = 0.9 + depth * 2.4;
+    const size = 0.7 + depth * 2.2 + light * 1.4;
+    ctx.globalAlpha = Math.min(1, Math.max(0.15, 0.25 + light * 0.75));
     ctx.fillStyle = colors[colorIndex];
     ctx.fillRect(x, y, size, size);
   }
+  ctx.globalAlpha = 1;
 }
 
 function projectPointCloud({
@@ -196,6 +209,7 @@ function projectPointCloud({
   rotX,
   rotY,
   rotZ,
+  lightDir,
 }) {
   const halfW = width * 0.5;
   const halfH = height * 0.5;
@@ -203,6 +217,7 @@ function projectPointCloud({
   const scaleY = height * 0.45;
   const minZ = 0.1;
   const depthScale = 180;
+  const stride = OUTPUT_COMPONENTS;
 
   const sinX = Math.sin(rotX);
   const cosX = Math.cos(rotX);
@@ -210,10 +225,11 @@ function projectPointCloud({
   const cosY = Math.cos(rotY);
   const sinZ = Math.sin(rotZ);
   const cosZ = Math.cos(rotZ);
+  const { x: lightX, y: lightY, z: lightZ } = lightDir ?? LIGHT_DIRECTION;
 
   for (let p = 0; p < passes; p++) {
     let outIndex = 0;
-    for (let i = 0; i < vertices.length; i += 3) {
+    for (let i = 0; i < vertices.length; i += POSITION_COMPONENTS) {
       const x = vertices[i];
       const y = vertices[i + 1];
       const z = vertices[i + 2];
@@ -234,9 +250,26 @@ function projectPointCloud({
       let depth = invZ * depthScale;
       if (depth > 1) depth = 1;
 
+      const worldZ = finalZ - distance;
+      let normalX = finalX;
+      let normalY = rxy;
+      let normalZ = worldZ;
+      const normalLen = Math.hypot(normalX, normalY, normalZ);
+      if (normalLen > NORMAL_EPSILON) {
+        const invNormal = 1 / normalLen;
+        normalX *= invNormal;
+        normalY *= invNormal;
+        normalZ *= invNormal;
+      }
+      let light = normalX * lightX + normalY * lightY + normalZ * lightZ;
+      if (Number.isNaN(light)) light = LIGHT_AMBIENT;
+      if (light < LIGHT_AMBIENT) light = LIGHT_AMBIENT;
+      else if (light > 1) light = 1;
+
       out[outIndex++] = screenX;
       out[outIndex++] = screenY;
       out[outIndex++] = depth;
+      out[outIndex++] = light;
     }
   }
 
@@ -272,14 +305,14 @@ async function initWasmProjector(currentState) {
   const vertexPtr = Number(wasm.getVertexBufferPtr());
   const outPtr = Number(wasm.getOutputBufferPtr());
 
-  let vertexView = new Float32Array(memory.buffer, vertexPtr, capacity * 3);
-  let outView = new Float32Array(memory.buffer, outPtr, capacity * 3);
+  let vertexView = new Float32Array(memory.buffer, vertexPtr, capacity * POSITION_COMPONENTS);
+  let outView = new Float32Array(memory.buffer, outPtr, capacity * OUTPUT_COMPONENTS);
   vertexView.set(currentState.vertices);
 
   function refreshViews() {
     if (vertexView.buffer === memory.buffer) return;
-    vertexView = new Float32Array(memory.buffer, vertexPtr, capacity * 3);
-    outView = new Float32Array(memory.buffer, outPtr, capacity * 3);
+    vertexView = new Float32Array(memory.buffer, vertexPtr, capacity * POSITION_COMPONENTS);
+    outView = new Float32Array(memory.buffer, outPtr, capacity * OUTPUT_COMPONENTS);
     vertexView.set(currentState.vertices);
   }
 
@@ -305,9 +338,14 @@ async function initWasmProjector(currentState) {
   };
 }
 
+function normalizeVector(vec) {
+  const len = Math.hypot(vec.x, vec.y, vec.z) || 1;
+  return { x: vec.x / len, y: vec.y / len, z: vec.z / len };
+}
+
 function buildScene({ layers = 3, radialSegments = 180, rings = 150 } = {}) {
   const totalPoints = layers * radialSegments * rings;
-  const verts = new Float32Array(totalPoints * 3);
+  const verts = new Float32Array(totalPoints * POSITION_COMPONENTS);
   let offset = 0;
 
   for (let layer = 0; layer < layers; layer++) {
