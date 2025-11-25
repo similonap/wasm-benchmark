@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>WebAssembly 3D Renderer Demo</title>
+		<style>
+			:root {
+				color-scheme: dark;
+				font-family: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+				background-color: #03050f;
+				color: #f3f7ff;
+			}
+
+			* {
+				box-sizing: border-box;
+			}
+
+			html,
+			body {
+				margin: 0;
+				padding: 0;
+				width: 100%;
+				height: 100%;
+				overflow: hidden;
+				background-color: #03050f;
+			}
+
+			body {
+				position: relative;
+			}
+
+			canvas {
+				position: absolute;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+				display: block;
+				background: radial-gradient(circle at top, rgba(10, 25, 77, 0.45), rgba(1, 3, 12, 0.9));
+			}
+
+			#hud {
+				position: fixed;
+				top: 1.5rem;
+				left: 1.5rem;
+				min-width: 260px;
+				padding: 1.25rem 1.5rem;
+				border-radius: 1rem;
+				background: rgba(4, 8, 22, 0.78);
+				backdrop-filter: blur(14px);
+				border: 1px solid rgba(255, 255, 255, 0.08);
+				box-shadow: 0 25px 50px rgba(1, 3, 12, 0.9);
+			}
+
+			#hud h1 {
+				margin: 0 0 0.75rem;
+				font-size: 1.2rem;
+				letter-spacing: 0.04em;
+				color: #9ac4ff;
+			}
+
+			#stats {
+				display: grid;
+				grid-template-columns: repeat(2, minmax(0, 1fr));
+				gap: 0.75rem;
+				margin-bottom: 1rem;
+			}
+
+			.stat {
+				display: flex;
+				flex-direction: column;
+				gap: 0.15rem;
+				padding: 0.65rem 0.75rem;
+				border-radius: 0.75rem;
+				background: rgba(255, 255, 255, 0.03);
+				border: 1px solid rgba(255, 255, 255, 0.04);
+			}
+
+			.label {
+				font-size: 0.7rem;
+				text-transform: uppercase;
+				letter-spacing: 0.14em;
+				color: #92a4d0;
+			}
+
+			.value {
+				font-size: 1.2rem;
+				font-variant-numeric: tabular-nums;
+			}
+
+			#actions {
+				display: flex;
+				gap: 0.6rem;
+			}
+
+			#controls {
+				margin: 1.1rem 0 1.25rem;
+				display: flex;
+				flex-direction: column;
+				gap: 0.9rem;
+			}
+
+			.control {
+				display: flex;
+				flex-direction: column;
+				gap: 0.35rem;
+			}
+
+			.control-header {
+				display: flex;
+				justify-content: space-between;
+				align-items: baseline;
+				font-size: 0.82rem;
+				letter-spacing: 0.04em;
+				text-transform: uppercase;
+				color: #92a4d0;
+			}
+
+			.control-value {
+				font-size: 0.95rem;
+				font-variant-numeric: tabular-nums;
+				color: #f0f6ff;
+			}
+
+			input[type="range"] {
+				-webkit-appearance: none;
+				appearance: none;
+				height: 6px;
+				border-radius: 999px;
+				background: rgba(255, 255, 255, 0.18);
+				outline: none;
+			}
+
+			input[type="range"]::-webkit-slider-thumb {
+				-webkit-appearance: none;
+				appearance: none;
+				width: 16px;
+				height: 16px;
+				border-radius: 50%;
+				background: linear-gradient(120deg, #56ccf2, #2f80ed);
+				box-shadow: 0 4px 10px rgba(15, 20, 40, 0.6);
+				cursor: pointer;
+			}
+
+			input[type="range"]::-moz-range-thumb {
+				width: 16px;
+				height: 16px;
+				border-radius: 50%;
+				border: none;
+				background: linear-gradient(120deg, #56ccf2, #2f80ed);
+				box-shadow: 0 4px 10px rgba(15, 20, 40, 0.6);
+				cursor: pointer;
+			}
+
+			button {
+				flex: 1;
+				font: inherit;
+				padding: 0.65rem 0.9rem;
+				border-radius: 0.7rem;
+				border: none;
+				cursor: pointer;
+				background: linear-gradient(120deg, #2f80ed, #56ccf2);
+				color: #fff;
+				font-weight: 600;
+				letter-spacing: 0.02em;
+				transition: transform 120ms ease, opacity 120ms ease;
+			}
+
+			button:disabled {
+				opacity: 0.35;
+				cursor: not-allowed;
+				transform: none;
+			}
+
+			button.secondary {
+				background: rgba(255, 255, 255, 0.12);
+				color: #cdd6ff;
+				border: 1px solid rgba(255, 255, 255, 0.12);
+			}
+
+			#status-message {
+				margin: 0.9rem 0 0;
+				font-size: 0.85rem;
+				color: #8aa8ff;
+				min-height: 1.1em;
+			}
+
+			#hint {
+				margin: 0.85rem 0 0;
+				font-size: 0.78rem;
+				color: rgba(230, 240, 255, 0.75);
+				line-height: 1.4;
+			}
+
+			code {
+				font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+				background: rgba(255, 255, 255, 0.08);
+				padding: 0.05rem 0.25rem;
+				border-radius: 0.35rem;
+			}
+
+			@media (max-width: 720px) {
+				#hud {
+					width: calc(100% - 2rem);
+					left: 1rem;
+					right: 1rem;
+					top: 1rem;
+				}
+
+				#stats {
+					grid-template-columns: 1fr;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<canvas id="view" aria-label="3D point cloud renderer demo"></canvas>
+		<section id="hud" aria-live="polite">
+			<h1>WASM Acceleration Lab</h1>
+			<div id="stats">
+				<div class="stat">
+					<span class="label">Mode</span>
+					<span class="value" id="mode-label">JavaScript</span>
+				</div>
+				<div class="stat">
+					<span class="label">FPS</span>
+					<span class="value" id="fps">--</span>
+				</div>
+			</div>
+			<div id="controls">
+				<div class="control">
+					<div class="control-header">
+						<span>Distance</span>
+						<span class="control-value" id="distance-value">50</span>
+					</div>
+					<input type="range" id="distance-slider" min="20" max="260" value="50" step="1" />
+				</div>
+				<div class="control">
+					<div class="control-header">
+						<span>Passes</span>
+						<span class="control-value" id="passes-value">200</span>
+					</div>
+					<input type="range" id="passes-slider" min="1" max="400" value="200" step="1" />
+				</div>
+			</div>
+			<div id="actions">
+				<button id="enable-wasm">Enable WASM</button>
+				<button id="disable-wasm" class="secondary" disabled>Use JS</button>
+			</div>
+			<p id="status-message">Renderer running in JavaScript.</p>
+			<p id="hint">
+				Replace the <code>projectPointCloud</code> hot path with an AssemblyScript
+				version inside <code>assembly/index.ts</code>, run <code>npm run asbuild</code>,
+				then enable WASM to compare FPS.
+			</p>
+		</section>
+		<script type="module" src="./demo.js"></script>
+	</body>
+</html>
